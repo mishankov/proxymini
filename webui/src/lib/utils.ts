@@ -13,17 +13,6 @@ export function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function highlightText(value: string, query: string): string {
-	const escapedValue = escapeHtml(value);
-	const trimmed = query.trim();
-	if (!trimmed) {
-		return escapedValue;
-	}
-
-	const matcher = new RegExp(`(${escapeRegExp(trimmed)})`, "ig");
-	return escapedValue.replace(matcher, "<mark>$1</mark>");
-}
-
 export type BodySyntax = "plain" | "json" | "xml";
 
 const JSON_TOKEN_REGEX =
@@ -63,7 +52,7 @@ function parseJSON(value: string): ParseJSONResult {
 	}
 }
 
-function highlightEscapedSegment(value: string, query: string): string {
+export function highlightText(value: string, query: string): string {
 	const trimmed = query.trim();
 	if (!trimmed) {
 		return escapeHtml(value);
@@ -89,7 +78,7 @@ function highlightEscapedSegment(value: string, query: string): string {
 }
 
 function wrapToken(className: string, value: string, query: string): string {
-	return `<span class="${className}">${highlightEscapedSegment(value, query)}</span>`;
+	return `<span class="${className}">${highlightText(value, query)}</span>`;
 }
 
 function renderTokenized(
@@ -108,12 +97,12 @@ function renderTokenized(
 		const token = match[0];
 		const start = match.index;
 
-		rendered += highlightEscapedSegment(value.slice(cursor, start), query);
+		rendered += highlightText(value.slice(cursor, start), query);
 		rendered += renderToken(token, start, value);
 		cursor = start + token.length;
 	}
 
-	rendered += highlightEscapedSegment(value.slice(cursor), query);
+	rendered += highlightText(value.slice(cursor), query);
 	return rendered;
 }
 
@@ -226,29 +215,29 @@ function renderXMLAttributes(attributes: string, query: string): string {
 		const [raw, name, assignment = ""] = match;
 		const start = match.index;
 
-		rendered += highlightEscapedSegment(attributes.slice(cursor, start), query);
+		rendered += highlightText(attributes.slice(cursor, start), query);
 		rendered += wrapToken(XML_TOKEN_CLASSES.attrName, name, query);
 
 		if (assignment) {
 			const assignmentMatch = assignment.match(/^(\s*=\s*)([\s\S]+)$/);
 			if (assignmentMatch) {
-				rendered += highlightEscapedSegment(assignmentMatch[1], query);
+				rendered += highlightText(assignmentMatch[1], query);
 				rendered += wrapToken(XML_TOKEN_CLASSES.attrValue, assignmentMatch[2], query);
 			} else {
-				rendered += highlightEscapedSegment(assignment, query);
+				rendered += highlightText(assignment, query);
 			}
 		}
 
 		cursor = start + raw.length;
 	}
 
-	rendered += highlightEscapedSegment(attributes.slice(cursor), query);
+	rendered += highlightText(attributes.slice(cursor), query);
 	return rendered;
 }
 
 function renderXMLTagToken(token: string, query: string): string {
 	if (!token.startsWith("<")) {
-		return highlightEscapedSegment(token, query);
+		return highlightText(token, query);
 	}
 
 	let openBracket = "<";
@@ -272,7 +261,7 @@ function renderXMLTagToken(token: string, query: string): string {
 
 	return (
 		wrapToken(XML_TOKEN_CLASSES.bracket, openBracket, query) +
-		highlightEscapedSegment(leadingSpace, query) +
+		highlightText(leadingSpace, query) +
 		wrapToken(XML_TOKEN_CLASSES.tag, name, query) +
 		renderXMLAttributes(attributes, query) +
 		wrapToken(XML_TOKEN_CLASSES.bracket, closeBracket, query)
@@ -480,4 +469,13 @@ export function dedupeByID(logs: EnrichedLog[]): EnrichedLog[] {
 	}
 
 	return result;
+}
+
+export function requestPath(log: RequestLog): string {
+	const url = log.proxyUrl || log.url;
+	return url.replace(/^https?:\/\/[^/?#]+/i, "") || "/";
+}
+
+export function byteLength(value: string): number {
+	return new TextEncoder().encode(value).length;
 }

@@ -1,99 +1,151 @@
-<svelte:options runes={true} />
-
 <script lang="ts">
-	import { createEventDispatcher } from "svelte";
-	import { LOG_ROW_STATE_CLASSES, STATUS_PILL_CLASSES } from "$lib/ui-classes";
-	import type { EnrichedLog } from "$lib/types";
-	import { highlightText } from "$lib/utils";
+	import Inbox from "@lucide/svelte/icons/inbox";
+	import SearchX from "@lucide/svelte/icons/search-x";
+	import WifiOff from "@lucide/svelte/icons/wifi-off";
+	import { RENDER_STEP } from "$lib/constants";
+	import type { EnrichedLog, SortOption } from "$lib/types";
+	import { highlightText, requestPath } from "$lib/utils";
 
 	type Props = {
-		logs?: EnrichedLog[];
-		selectedLogId?: string | null;
-		renderLimit?: number;
-		totalCount?: number;
-		search?: string;
-		recentlyAddedIds?: Set<string>;
+		logs: EnrichedLog[];
+		selectedLogId: string | null;
+		renderStart: number;
+		renderLimit: number;
+		totalCount: number;
+		search: string;
+		recentlyAddedIds: Set<string>;
+		sort: SortOption;
+		setSort: (sort: SortOption) => void;
+		select: (id: string) => void;
+		showMore: (previous?: boolean) => void;
+		loading: boolean;
+		failed: boolean;
 	};
 
-	let {
-		logs = [],
-		selectedLogId = null,
-		renderLimit = 500,
-		totalCount = 0,
-		search = "",
-		recentlyAddedIds = new Set<string>()
-	}: Props = $props();
-
-	const dispatch = createEventDispatcher<{
-		select: string;
-		showMore: void;
-	}>();
-
-	const rendered = $derived(logs.slice(0, renderLimit));
-
-	function rowStateClass(log: EnrichedLog): string {
-		if (selectedLogId === log.id) {
-			return LOG_ROW_STATE_CLASSES.selected;
-		}
-		if (recentlyAddedIds.has(log.id)) {
-			return LOG_ROW_STATE_CLASSES.fresh;
-		}
-		return LOG_ROW_STATE_CLASSES.idle;
-	}
+	let { logs, selectedLogId, renderStart, renderLimit, totalCount, search, recentlyAddedIds,
+		sort, setSort, select, showMore, loading, failed }: Props = $props();
+	const renderEnd = $derived(Math.min(renderStart + renderLimit, logs.length));
+	const rendered = $derived(logs.slice(renderStart, renderEnd));
+	const tabStop = $derived(rendered.find((log) => log.id === selectedLogId) ?? rendered[0]);
 </script>
 
-<section class="flex min-h-0 flex-col overflow-hidden rounded-xl bg-slate-900/80 shadow-lg">
-	<div class="flex items-center justify-between gap-2 bg-slate-900/90 px-3 py-2">
-		<h2 class="text-xs font-semibold uppercase tracking-[0.12em] text-slate-300">Event Stream</h2>
-		<div class="font-mono text-[11px] text-slate-400">{logs.length} visible / {totalCount} total</div>
+<section class="panel" aria-label="Request logs">
+	<div class="panel-heading">
+		<div class="flex min-w-0 flex-wrap items-center gap-x-4">
+			<h2>Requests <span>{logs.length}{logs.length !== totalCount ? ' / ' + totalCount : ''}</span></h2>
+			<span class="hint" title="Next / previous request"><kbd>J</kbd> <kbd>K</kbd></span>
+		</div>
+		<label class="sort">
+			<select aria-label="Sort logs" value={sort} onchange={(event) => setSort(event.currentTarget.value as SortOption)}>
+				<option value="timeDesc">Newest first</option>
+				<option value="timeAsc">Oldest first</option>
+				<option value="statusDesc">Highest status first</option>
+			</select>
+		</label>
 	</div>
-
-	<div class="min-h-0 overflow-auto">
-		{#if rendered.length === 0}
-			<div class="px-6 py-10 text-center font-mono text-xs text-slate-400">No logs match active filters.</div>
-		{:else}
-			<ul class="flex flex-col gap-2 p-2">
+	{#if rendered.length === 0}
+		<div class="empty">
+			{#if loading}
+				Loading requests…
+			{:else if failed && !totalCount}
+				<WifiOff /><h3>Couldn’t load requests</h3>
+				<p>Check your connection and try Refresh.</p>
+			{:else if totalCount}
+				<SearchX /><h3>No matching requests</h3>
+				<p>Try a different search or remove a filter.</p>
+			{:else}
+				<Inbox /><h3>No requests yet</h3>
+				<p>Send a request through the proxy to see it here.</p>
+			{/if}
+		</div>
+	{:else}
+		<div class="rows">
+			<div class="columns" aria-hidden="true">
+				<span class="time">Time (UTC)</span><span>Method</span><span>Path</span><span>Status</span><span>Duration</span>
+			</div>
+			{#if renderStart > 0}
+				<button class="control mx-auto my-3 flex" onclick={() => showMore(true)}>Show previous {Math.min(RENDER_STEP, renderStart)}</button>
+			{/if}
+			<ul aria-label="Requests" aria-keyshortcuts="J K ArrowUp ArrowDown">
 				{#each rendered as log (log.id)}
 					<li>
-						<button
-							type="button"
-							class={`group grid min-h-16 w-full grid-cols-[auto_auto_minmax(0,1fr)] gap-2 rounded-lg px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/40 md:grid-cols-[auto_auto_minmax(0,1fr)_auto] ${rowStateClass(log)}`}
-							aria-label={"Select log " + log.id}
-							onclick={() => dispatch("select", log.id)}
-						>
-							<span class="inline-flex min-w-12 items-center justify-center rounded-md bg-slate-700/60 px-2 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-100">
-								{log.methodNormalized}
-							</span>
-							<span
-								class={`inline-flex min-w-11 items-center justify-center rounded-md px-2 py-1 font-mono text-[11px] uppercase tracking-[0.06em] ${STATUS_PILL_CLASSES[log.statusClass]}`}
-							>
-								{log.status}
-							</span>
-							<div class="min-w-0">
-								<p class="truncate font-mono text-xs text-slate-100">{@html highlightText(log.url || "(empty URL)", search)}</p>
-								<p class="mt-1 truncate font-mono text-[11px] text-slate-400">
-									{@html highlightText(log.proxyUrl || "(no proxy target)", search)}
-								</p>
-							</div>
-							<span class="col-start-3 row-start-2 justify-self-end font-mono text-[11px] text-slate-400 md:col-start-4 md:row-start-1">
-								{log.elapsedFormatted} · {log.timeFormatted}
-							</span>
+						<button data-log-id={log.id} aria-current={selectedLogId === log.id ? "true" : undefined}
+							tabindex={tabStop === log ? 0 : -1}
+							class:fresh={recentlyAddedIds.has(log.id)}
+							title={log.timeFormatted + " UTC\n" + log.proxyUrl + "\n" + log.url}
+							onclick={() => select(log.id)}>
+							<span class="time">{log.timeFormatted.slice(11)}</span>
+							<span class="method truncate">{log.methodNormalized}</span>
+							<span class="path truncate">{@html highlightText(requestPath(log), search)}</span>
+							<span class="target truncate">{@html highlightText(log.url, search)}</span>
+							<span class="http-status" data-status={log.statusClass}>{log.status}</span>
+							<span class="duration">{log.elapsedFormatted}</span>
 						</button>
 					</li>
 				{/each}
 			</ul>
-		{/if}
-	</div>
-
-	<div class="flex justify-center p-2">
-		{#if logs.length > renderLimit}
-			<button
-				type="button"
-				class="inline-flex min-w-48 items-center justify-center rounded-md bg-slate-800/80 px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-slate-100 transition hover:-translate-y-px hover:bg-slate-700/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/50"
-				onclick={() => dispatch("showMore")}
-			>
-				Show 250 More
-			</button>
-		{/if}
-	</div>
+			{#if logs.length > renderEnd}
+				<button class="control mx-auto my-3 flex" onclick={() => showMore()}>Show {Math.min(RENDER_STEP, logs.length - renderEnd)} more ({rendered.length} of {logs.length})</button>
+			{/if}
+		</div>
+	{/if}
 </section>
+
+<style>
+	section { container-type: inline-size; }
+	h2 span { font-size: .8125rem; color: var(--muted); margin-left: .35rem; font-weight: 500; }
+	.sort { color: #c4cfdf; font-size: .8125rem; }
+	select { min-height: 2rem; field-sizing: content; }
+	.rows { overflow: auto; scroll-padding-top: 2.25rem; }
+	.columns, li button {
+		display: grid;
+		grid-template-columns: 5.2rem 4.25rem minmax(0,1fr) 3.25rem 4.8rem;
+		column-gap: .75rem;
+		align-items: center;
+		width: 100%;
+		padding: 0 var(--gutter);
+		text-align: left;
+		border-bottom: 1px solid var(--line);
+	}
+	.columns {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		background: var(--raised);
+		color: #bac6d8;
+		font-weight: 500;
+		font-size: .75rem;
+		height: 2.25rem;
+	}
+	li button {
+		grid-template-areas: "time method path status duration" "time method target status duration";
+		row-gap: .125rem;
+		padding-block: .625rem;
+		font: .8125rem/1.4 var(--mono);
+	}
+	li button:hover { background: var(--raised); }
+	li button[aria-current] { background: var(--selected); }
+	li button[aria-current] .path { font-weight: 700; color: white; }
+	li button[aria-current] .target { color: #c2d6e6; }
+	li button:focus-visible { outline-offset: -2px; }
+	.method { grid-area: method; }
+	.path { grid-area: path; }
+	.target { grid-area: target; }
+	.http-status { grid-area: status; }
+	.duration { grid-area: duration; }
+	li .time { grid-area: time; }
+	.time, .duration, .target { font-size: .75rem; color: var(--muted); }
+	.columns span:last-child, .duration { text-align: right; }
+	.fresh .time { color: var(--accent); }
+	@container (max-width: 560px) {
+		.columns, .hint { display: none; }
+		.rows { scroll-padding-top: 0; }
+		li button {
+			grid-template-columns: 4.25rem minmax(0,1fr) 4rem;
+			grid-template-areas: "method path status" "time target duration";
+			column-gap: .5rem;
+			row-gap: .25rem;
+		}
+		.http-status { text-align: right; }
+	}
+</style>

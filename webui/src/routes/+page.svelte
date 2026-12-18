@@ -4,13 +4,11 @@
 	import DeleteModal from "$lib/components/DeleteModal.svelte";
 	import Inspector from "$lib/components/Inspector.svelte";
 	import LogList from "$lib/components/LogList.svelte";
-	import StatusStrip from "$lib/components/StatusStrip.svelte";
 	import TopBar from "$lib/components/TopBar.svelte";
 	import { DEFAULT_SORT, INITIAL_RENDER_LIMIT, POLL_INTERVAL_MS, RENDER_STEP, TAB_OPTIONS } from "$lib/constants";
-	import { TOAST_STATE_CLASSES } from "$lib/ui-classes";
 	import type { EnrichedLog, InspectorTab, RequestLog, SortOption, StatusFilter } from "$lib/types";
 	import { dedupeByID, enrichLog, normalizeText } from "$lib/utils";
-	import { onMount } from "svelte";
+	import { onMount, tick } from "svelte";
 
 	let allLogs = $state<EnrichedLog[]>([]);
 	let visibleLogs = $state<EnrichedLog[]>([]);
@@ -19,9 +17,18 @@
 	let isPaused = $state(false);
 	let incomingLogs = $state<EnrichedLog[]>([]);
 	let recentlyAddedIds = $state(new Set<string>());
+	let renderStart = $state(0);
 	let renderLimit = $state(INITIAL_RENDER_LIMIT);
+	let searchShortcutCode: string | null = null;
 	let activeTab = $state<InspectorTab>("overview");
-	let lastSeenTime = $state(0);
+	let loading = $state(true);
+	let failed = $state(false);
+	let refreshing = $state(false);
+	let deleting = $state(false);
+	let deleteFailed = $state(false);
+	let currentFetch: AbortController | undefined;
+	let copyBusy = $state(false);
+	const canDelete = $derived(!deleting && allLogs.length + incomingLogs.length > 0);
 
 	let showDeleteModal = $state(false);
 	let toastVisible = $state(false);
@@ -36,39 +43,11 @@
 
 	const selectedLog = $derived(visibleLogs.find((log) => log.id === selectedLogId) ?? null);
 	const incomingCount = $derived(incomingLogs.length);
-	const visibleCount = $derived(visibleLogs.length);
-	const showingCount = $derived(Math.min(visibleCount, renderLimit));
-	const summaryText = $derived(
-		`${visibleCount} matched · showing ${showingCount} · polling ${isPaused ? "paused" : "every 3s"}`
-	);
-	const activeFilters = $derived.by(() => {
-		const parts: string[] = [];
-		if (searchQuery.trim()) {
-			parts.push(`q="${searchQuery.trim()}"`);
-		}
-		if (selectedMethods.size > 0) {
-			parts.push(`method:${Array.from(selectedMethods.values()).join(", ")}`);
-		}
-		if (selectedStatuses.size > 0) {
-			parts.push(`status:${Array.from(selectedStatuses.values()).join(", ")}`);
-		}
-		return parts.length > 0 ? parts.join(" | ") : "No active filters";
-	});
 
-	function keepSelectionValid(): void {
-		if (visibleLogs.length === 0) {
-			selectedLogId = null;
-			return;
-		}
-
-		if (!selectedLogId) {
-			selectedLogId = visibleLogs[0].id;
-			return;
-		}
-
-		const exists = visibleLogs.some((log) => log.id === selectedLogId);
-		if (!exists) {
-			selectedLogId = visibleLogs[0].id;
+	// Only explicit navigation should move the window away from incoming requests.
+	function revealRow(index: number): void {
+		if (index < renderStart || index >= renderStart + renderLimit) {
+			renderStart = Math.max(0, Math.min(index - RENDER_STEP, visibleLogs.length - renderLimit));
 		}
 	}
 
@@ -105,7 +84,12 @@
 		}
 
 		visibleLogs = filtered;
-		keepSelectionValid();
+		if (!selectedLog) {
+			selectedLogId = visibleLogs[0]?.id ?? null;
+			renderStart = 0;
+		} else {
+			renderStart = Math.min(renderStart, Math.max(0, visibleLogs.length - renderLimit));
+		}
 	}
 
 	function mergeFetchedLogs(enriched: EnrichedLog[], manual: boolean): void {
@@ -117,25 +101,30 @@
 			return;
 		}
 
-		const previousIDs = new Set(allLogs.map((log) => log.id));
-		recentlyAddedIds = new Set(enriched.filter((log) => !previousIDs.has(log.id)).map((log) => log.id));
+		recentlyAddedIds = new Set(loading ? [] : incoming.map((log) => log.id));
 
 		allLogs = enriched;
 		incomingLogs = [];
-		lastSeenTime = enriched.reduce((max, log) => Math.max(max, log.time), lastSeenTime);
 	}
 
 	async function fetchLogs(manual = false): Promise<void> {
+		if (showDeleteModal || refreshing || (currentFetch && !manual)) return;
+		currentFetch?.abort();
+		const controller = new AbortController();
+		currentFetch = controller;
+		refreshing = manual || loading;
 		try {
-			const response = await fetch("/api/logs");
+			const response = await fetch("/api/logs", { signal: controller.signal });
 			if (!response.ok) {
 				throw new Error(`Network response was not ok ${response.statusText}`);
 			}
 
 			const payload = await response.json();
+			if (controller.signal.aborted) return;
 			const logs = (Array.isArray(payload) ? payload : []) as RequestLog[];
 			const enriched = logs.map(enrichLog);
 
+			failed = false;
 			mergeFetchedLogs(enriched, manual);
 			applyFiltersAndSort();
 
@@ -143,15 +132,28 @@
 				showToast("Logs refreshed");
 			}
 		} catch (error) {
+			if (controller.signal.aborted) return;
 			console.error("Failed to fetch logs", error);
-			showToast("Failed to fetch logs");
+			failed = true;
+			if (manual) showToast("Failed to fetch logs");
+		} finally {
+			if (currentFetch === controller) {
+				loading = false;
+				currentFetch = undefined;
+				refreshing = false;
+			}
 		}
+	}
+
+	function resetResults(): void {
+		renderStart = 0;
+		renderLimit = INITIAL_RENDER_LIMIT;
+		applyFiltersAndSort();
 	}
 
 	function setSearch(value: string): void {
 		searchQuery = value;
-		renderLimit = INITIAL_RENDER_LIMIT;
-		applyFiltersAndSort();
+		resetResults();
 	}
 
 	function toggleMethod(value: string): void {
@@ -163,8 +165,7 @@
 		}
 
 		selectedMethods = next;
-		renderLimit = INITIAL_RENDER_LIMIT;
-		applyFiltersAndSort();
+		resetResults();
 	}
 
 	function toggleStatus(value: StatusFilter): void {
@@ -176,52 +177,58 @@
 		}
 
 		selectedStatuses = next;
-		renderLimit = INITIAL_RENDER_LIMIT;
-		applyFiltersAndSort();
+		resetResults();
 	}
 
 	function setSort(nextSort: SortOption): void {
 		sort = nextSort;
-		applyFiltersAndSort();
+		resetResults();
+		revealRow(visibleLogs.findIndex((log) => log.id === selectedLogId));
 	}
 
 	function setActiveTab(tab: InspectorTab): void {
 		activeTab = tab;
 	}
 
-	function moveSelection(delta: number): void {
+	async function moveSelection(delta: number, fromId = selectedLogId): Promise<void> {
 		if (visibleLogs.length === 0) {
 			return;
 		}
 
-		const currentIndex = visibleLogs.findIndex((log) => log.id === selectedLogId);
+		const currentIndex = visibleLogs.findIndex((log) => log.id === fromId);
 		const index = currentIndex < 0 ? 0 : currentIndex;
 		const next = Math.max(0, Math.min(visibleLogs.length - 1, index + delta));
 		selectedLogId = visibleLogs[next].id;
 
-		if (next >= renderLimit) {
-			renderLimit = Math.min(visibleLogs.length, renderLimit + RENDER_STEP);
-		}
+		revealRow(next);
+		await tick();
+		const row = document.querySelector<HTMLElement>("li button[aria-current]");
+		row?.focus({ preventScroll: true });
+		row?.scrollIntoView({ block: "nearest" });
 	}
 
-	function cycleTab(direction: number): void {
+	async function cycleTab(direction: number): Promise<void> {
+		if (!selectedLog) return;
+		const tablist = document.activeElement?.closest('[role="tablist"]');
 		const current = TAB_OPTIONS.indexOf(activeTab);
 		const next = (current + direction + TAB_OPTIONS.length) % TAB_OPTIONS.length;
 		activeTab = TAB_OPTIONS[next];
+		if (tablist) {
+			await tick();
+			tablist.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+		}
 	}
 
-	function showMore(): void {
-		renderLimit += RENDER_STEP;
+	function showMore(previous = false): void {
+		const step = previous ? Math.min(renderStart, RENDER_STEP) : RENDER_STEP;
+		if (previous) renderStart -= step;
+		renderLimit += step;
 	}
 
 	function togglePause(): void {
 		isPaused = !isPaused;
 
-		if (!isPaused && incomingLogs.length > 0) {
-			allLogs = dedupeByID([...incomingLogs, ...allLogs]);
-			incomingLogs = [];
-			applyFiltersAndSort();
-		}
+		if (!isPaused) applyIncoming();
 	}
 
 	function applyIncoming(): void {
@@ -235,19 +242,20 @@
 	}
 
 	function openDeleteModal(): void {
+		if (!canDelete) return;
+		currentFetch?.abort();
+		deleteFailed = false;
 		showDeleteModal = true;
 	}
 
 	function closeDeleteModal(): void {
-		showDeleteModal = false;
+		if (!deleting) showDeleteModal = false;
 	}
 
-	async function confirmDelete(confirmation: string): Promise<void> {
-		if (confirmation !== "DELETE") {
-			showToast("Type DELETE to confirm");
-			return;
-		}
-
+	async function confirmDelete(): Promise<void> {
+		if (!showDeleteModal || !canDelete) return;
+		deleting = true;
+		deleteFailed = false;
 		try {
 			const response = await fetch("/api/logs", { method: "DELETE" });
 			if (!response.ok) {
@@ -259,23 +267,32 @@
 			selectedLogId = null;
 			incomingLogs = [];
 			recentlyAddedIds = new Set<string>();
-			lastSeenTime = 0;
+
 			showDeleteModal = false;
 			showToast("Logs deleted");
-			await fetchLogs(true);
 		} catch (error) {
 			console.error("Failed to delete logs", error);
-			showToast("Failed to delete logs");
+			deleteFailed = true;
+		} finally {
+			deleting = false;
 		}
 	}
 
+	function copyLog() {
+		if (selectedLog && !copyBusy) void copyToClipboard(JSON.stringify(selectedLog, null, 2), "Full log copied");
+	}
+
 	async function copyToClipboard(value: string, message: string): Promise<void> {
+		if (copyBusy) return;
+		copyBusy = true;
 		try {
 			await navigator.clipboard.writeText(value);
 			showToast(message);
 		} catch (error) {
 			console.error("Copy failed", error);
 			showToast("Copy failed");
+		} finally {
+			copyBusy = false;
 		}
 	}
 
@@ -291,61 +308,61 @@
 		}, 1800);
 	}
 
-	function installKeyboardShortcuts(): () => void {
-		const handler = (event: KeyboardEvent): void => {
-			const target = event.target as HTMLElement | null;
-			const tag = target?.tagName.toLowerCase() ?? "";
-			const typing = tag === "input" || tag === "textarea";
-
-			if (event.key === "Escape" && showDeleteModal) {
-				closeDeleteModal();
-				return;
+	function handleShortcut(event: KeyboardEvent) {
+		// The initial slash moves focus into search. Its repeats would replace the draft.
+		if (event.repeat && searchShortcutCode === event.code && !event.isComposing) {
+			event.preventDefault();
+			return;
+		}
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat ||
+			event.metaKey || event.ctrlKey || event.altKey || showDeleteModal) return;
+		const target = event.target;
+		if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"))) {
+			if (target.id === "searchInput" && (event.key === "Escape" || event.key === "Enter")) {
+				event.preventDefault();
+				target.blur();
+				if (event.key === "Enter") void moveSelection(0);
 			}
+			return;
+		}
 
-			if (!typing && event.key === "/") {
-				event.preventDefault();
-				const searchInput = document.getElementById("searchInput") as HTMLInputElement | null;
-				searchInput?.focus();
-				searchInput?.select();
-				return;
-			}
-
-			if (typing) {
-				return;
-			}
-
-			if (event.key === "j") {
-				event.preventDefault();
-				moveSelection(1);
-			} else if (event.key === "k") {
-				event.preventDefault();
-				moveSelection(-1);
-			} else if (event.key === "[") {
-				event.preventDefault();
-				cycleTab(-1);
-			} else if (event.key === "]") {
-				event.preventDefault();
-				cycleTab(1);
-			} else if (event.key.toLowerCase() === "p") {
-				event.preventDefault();
-				togglePause();
-			}
-		};
-
-		window.addEventListener("keydown", handler);
-		return () => window.removeEventListener("keydown", handler);
+		// Physical keys keep the bindings available on Cyrillic and other layouts.
+		const key = event.key.toLowerCase();
+		const matches = (letter: string) => /^[a-z]$/.test(key)
+			? key === letter
+			: event.code === "Key" + letter.toUpperCase();
+		if (event.key === "/" || (!event.shiftKey && event.code === "Slash")) {
+			searchShortcutCode = event.code;
+			const input = document.querySelector<HTMLInputElement>("#searchInput");
+			input?.focus();
+			input?.select();
+		} else if (event.shiftKey) {
+			if (matches("d")) openDeleteModal();
+			else if (matches("c")) copyLog();
+			else return;
+		} else if (target instanceof HTMLElement && target.dataset.logId !== undefined && (key === "arrowup" || key === "arrowdown")) {
+			void moveSelection(key === "arrowdown" ? 1 : -1, target.dataset.logId);
+		} else if (matches("j") || matches("k")) {
+			void moveSelection(matches("j") ? 1 : -1);
+		} else if (key === "[" || event.code === "BracketLeft") {
+			cycleTab(-1);
+		} else if (key === "]" || event.code === "BracketRight") {
+			cycleTab(1);
+		} else if (matches("p")) togglePause();
+		else if (matches("r")) void fetchLogs(true);
+		else if (matches("i") && incomingCount) applyIncoming();
+		else return;
+		event.preventDefault();
 	}
 
 	onMount(() => {
-		void fetchLogs(true);
+		void fetchLogs();
 		pollTimer = setInterval(() => {
 			void fetchLogs(false);
 		}, POLL_INTERVAL_MS);
 
-		const uninstallHotkeys = installKeyboardShortcuts();
-
 		return () => {
-			uninstallHotkeys();
+			currentFetch?.abort();
 			if (pollTimer) {
 				clearInterval(pollTimer);
 			}
@@ -356,55 +373,53 @@
 	});
 </script>
 
-<div class="relative z-10 grid min-h-screen grid-rows-[auto_1fr_auto] gap-3 p-2 pb-20 sm:p-4 sm:pb-24">
-	<TopBar
-		search={searchQuery}
-		selectedMethods={selectedMethods}
-		selectedStatuses={selectedStatuses}
-		{sort}
-		{isPaused}
-		{incomingCount}
-		on:searchChange={(event) => setSearch(event.detail)}
-		on:toggleMethod={(event) => toggleMethod(event.detail)}
-		on:toggleStatus={(event) => toggleStatus(event.detail)}
-		on:togglePause={togglePause}
-		on:refresh={() => fetchLogs(true)}
-		on:sortChange={(event) => setSort(event.detail)}
-		on:openDelete={openDeleteModal}
-		on:applyIncoming={applyIncoming}
-	/>
+<svelte:head><title>Request logs · ProxyMini</title></svelte:head>
+<svelte:window onkeydown={handleShortcut}
+	onkeyup={(event) => { if (event.code === searchShortcutCode) searchShortcutCode = null; }}
+	onblur={() => { searchShortcutCode = null; }} />
 
-	<main class="grid min-h-0 gap-3 xl:grid-cols-[minmax(22rem,0.95fr)_minmax(28rem,1.05fr)]">
-		<LogList
-			logs={visibleLogs}
-			{selectedLogId}
-			{renderLimit}
-			totalCount={allLogs.length}
-			search={searchQuery}
-			{recentlyAddedIds}
-			on:select={(event) => (selectedLogId = event.detail)}
-			on:showMore={showMore}
-		/>
+<div class="workspace">
+	<TopBar search={searchQuery} {selectedMethods} {selectedStatuses} {isPaused} {incomingCount}
+		{loading} {refreshing} {failed} {canDelete} {setSearch} {toggleMethod} {toggleStatus} {togglePause}
+		refresh={() => fetchLogs(true)} {openDeleteModal} {applyIncoming} />
 
-		<Inspector
-			selected={selectedLog}
-			activeTab={activeTab}
-			search={searchQuery}
-			on:tabChange={(event) => setActiveTab(event.detail)}
-			on:copyLog={() => selectedLog && copyToClipboard(JSON.stringify(selectedLog, null, 2), "Full log copied")}
-			on:copyValue={(event) => copyToClipboard(event.detail.value, event.detail.message)}
-		/>
+	<main class:empty-list={!selectedLog}>
+		<LogList logs={visibleLogs} {selectedLogId} {renderStart} {renderLimit} totalCount={allLogs.length}
+			search={searchQuery} {recentlyAddedIds} {sort} {setSort} {loading} {failed}
+			select={(id) => (selectedLogId = id)} {showMore} />
+
+		{#if selectedLog}
+			<Inspector selected={selectedLog} {activeTab} search={searchQuery} {copyBusy}
+				on:tabChange={(event) => setActiveTab(event.detail)}
+				on:copyLog={copyLog}
+				on:copyValue={(event) => copyToClipboard(event.detail.value, event.detail.message)} />
+		{/if}
 	</main>
 
-	<StatusStrip {summaryText} activeFilters={activeFilters} />
+	{#if showDeleteModal}
+		<DeleteModal open={showDeleteModal} busy={deleting} failed={deleteFailed} cancel={closeDeleteModal} confirm={confirmDelete} />
+	{/if}
 
-	<DeleteModal open={showDeleteModal} on:cancel={closeDeleteModal} on:confirm={(event) => confirmDelete(event.detail)} />
-
-	<div
-		class={`fixed top-3 right-3 z-40 rounded-md bg-slate-900/95 px-3 py-2 font-mono text-xs text-slate-100 shadow-md transition ${toastVisible ? TOAST_STATE_CLASSES.visible : TOAST_STATE_CLASSES.hidden}`}
-		role="status"
-		aria-live="polite"
-	>
-		{toastMessage}
-	</div>
+	<div role="status" class="fixed bottom-12 left-1/2 z-10 -translate-x-1/2 rounded-md bg-slate-100 px-4 py-2 text-slate-900 empty:hidden">{toastVisible ? toastMessage : ""}</div>
 </div>
+
+<style>
+	.workspace {
+		display: grid;
+		grid-template-rows: auto minmax(0, 1fr);
+		height: 100dvh;
+		min-height: 30rem;
+	}
+	main {
+		display: grid;
+		grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+		gap: 1px;
+		background: var(--line);
+		border-top: 1px solid var(--line);
+	}
+	@media (max-width: 850px) {
+		.workspace { height: auto; min-height: 100dvh; }
+		main { grid-template-columns: minmax(0, 1fr); grid-template-rows: clamp(16rem, 38dvh, 30rem) auto; }
+	}
+	main.empty-list { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; }
+</style>
