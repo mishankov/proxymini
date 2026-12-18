@@ -81,12 +81,24 @@ ProxyMini still uses SQLite for request logs.
 
 ProxyMini includes a web interface for viewing request logs. Access it by navigating to `/app`
 
-![web-ui](docs/images/web.png)
+![ProxyMini request log and inspector with sample requests](docs/images/web.png)
+
+| Shortcut | Action |
+| --- | --- |
+| `/` | Focus search |
+| `Enter` / `Esc` in search | Focus the selected result / leave search without clearing it |
+| `J` / `K` | Select the next / previous request |
+| `[` / `]` | Switch inspector tabs |
+| `P` | Pause or resume live updates |
+| `I` | Show pending requests while paused |
+| `R` | Refresh logs |
+| `Shift+C` | Copy the selected log as JSON |
+| `Shift+D` | Open the delete dialog. Type `DELETE` and press `Enter` to confirm, or press `Esc` to cancel. |
 
 ### Frontend Development (SvelteKit + Bun)
 
-The UI source lives in `webui/` and is built as a static site into `webapp/static/`.
-The `webapp/static/` contents are generated and are not committed to git.
+The UI source lives in `webui/` and is built as a static site into `webui/build/`.
+The `webui/build/` contents are generated and are not committed to git.
 
 Prerequisites:
 - [Bun](https://bun.sh/)
@@ -97,7 +109,7 @@ Common commands:
 # install frontend dependencies
 task ui:install
 
-# build static UI into webapp/static
+# build static UI into webui/build
 task ui:build
 
 # run sveltekit dev server
@@ -108,6 +120,15 @@ task build
 
 # run UI checks + backend tests
 task test
+```
+
+Run the browser tests against the static build with a mock log API.
+
+```shell
+cd webui
+bun install --frozen-lockfile
+bunx playwright install chromium
+bun run test:e2e
 ```
 
 ## Deployment

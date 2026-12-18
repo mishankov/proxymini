@@ -3,18 +3,20 @@
 <script lang="ts">
 	import { TAB_OPTIONS } from "$lib/constants";
 	import PayloadPanel from "$lib/components/PayloadPanel.svelte";
-	import { STATUS_TEXT_CLASSES, TAB_STATE_CLASSES, TINY_BUTTON_BASE_CLASSES } from "$lib/ui-classes";
+	import Copy from "@lucide/svelte/icons/copy";
+	import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/svelte/tabs";
 	import type { EnrichedLog, InspectorTab } from "$lib/types";
 	import { createEventDispatcher } from "svelte";
-	import { highlightText, safeParseJSON } from "$lib/utils";
+	import { byteLength, highlightText, requestPath, safeParseJSON } from "$lib/utils";
 
 	type Props = {
-		selected?: EnrichedLog | null;
+		selected: EnrichedLog;
 		activeTab?: InspectorTab;
 		search?: string;
+		copyBusy: boolean;
 	};
 
-	let { selected = null, activeTab = "overview", search = "" }: Props = $props();
+	let { copyBusy, selected, activeTab = "overview", search = "" }: Props = $props();
 
 	const dispatch = createEventDispatcher<{
 		tabChange: InspectorTab;
@@ -23,10 +25,6 @@
 	}>();
 
 	const canonicalRaw = $derived.by(() => {
-		if (!selected) {
-			return "";
-		}
-
 		return JSON.stringify(
 			{
 				id: selected.id,
@@ -52,216 +50,157 @@
 		return matched?.value ?? "";
 	}
 
-	const requestContentType = $derived(selected ? findHeaderValue(selected.requestHeadersEntries, "content-type") : "");
-	const responseContentType = $derived(selected ? findHeaderValue(selected.responseHeadersEntries, "content-type") : "");
+	const requestContentType = $derived(findHeaderValue(selected.requestHeadersEntries, "content-type"));
+	const responseContentType = $derived(findHeaderValue(selected.responseHeadersEntries, "content-type"));
 
-	function requestBodySize(log: EnrichedLog | null): number {
-		return (log?.requestBody ?? "").length;
-	}
-
-	function responseBodySize(log: EnrichedLog | null): number {
-		return (log?.responseBody ?? "").length;
-	}
-
-	const tabBaseClass =
-		"inline-flex items-center rounded-md px-3 py-1.5 text-xs capitalize tracking-[0.03em] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/50";
+	const headers = $derived([
+		{ name: "Request", raw: selected.requestHeaders, entries: selected.requestHeadersEntries },
+		{ name: "Response", raw: selected.responseHeaders, entries: selected.responseHeadersEntries }
+	]);
 </script>
 
-<section
-	class="grid min-h-0 grid-rows-[auto_auto_1fr] overflow-hidden rounded-xl bg-slate-900/80 shadow-lg"
->
-	<div class="flex items-start justify-between gap-3 bg-slate-900/90 px-3 py-3">
-		<div class="min-w-0">
-			<h2 class="truncate text-sm font-semibold tracking-[0.03em] text-slate-100">
-				{#if selected}
-					{selected.methodNormalized} {selected.url}
-				{:else}
-					Select a request log
-				{/if}
+<section class="panel" aria-label="Request details">
+	<div class="details">
+		<div class="summary">
+			<h2>
+				<span class="method">{selected.methodNormalized}</span>
+				{@html highlightText(requestPath(selected), search)}
 			</h2>
-			{#if selected}
-				<div class="mt-3 grid gap-2 sm:grid-cols-2">
-					<dl class="min-w-0">
-						<dt class="font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Time</dt>
-						<dd class="mt-1 font-mono text-xs text-slate-200">{selected.timeFormatted}</dd>
-					</dl>
-					<dl class="min-w-0">
-						<dt class="font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Status</dt>
-						<dd class={`mt-1 font-mono text-xs ${STATUS_TEXT_CLASSES[selected.statusClass]}`}>{selected.status}</dd>
-					</dl>
-					<dl class="min-w-0">
-						<dt class="font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Elapsed</dt>
-						<dd class="mt-1 font-mono text-xs text-slate-200">{selected.elapsedFormatted}</dd>
-					</dl>
-					<dl class="min-w-0">
-						<dt class="font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Proxy URL</dt>
-						<dd class="mt-1 break-all font-mono text-xs text-slate-200">
-							{@html highlightText(selected.proxyUrl || "-", search)}
-						</dd>
-					</dl>
-					<dl class="min-w-0">
-						<dt class="font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">ID</dt>
-						<dd class="mt-1 break-all font-mono text-xs text-slate-200">{selected.id}</dd>
-					</dl>
-				</div>
-			{/if}
-		</div>
-		<div class="flex shrink-0 gap-2">
-			<button
-				type="button"
-				class={TINY_BUTTON_BASE_CLASSES}
-				disabled={!selected}
-				onclick={() => dispatch("copyLog")}
-			>
-				Copy Log JSON
+			<button class="control quiet" disabled={copyBusy} onclick={() => dispatch("copyLog")}
+				aria-label="Copy log JSON" aria-keyshortcuts="Shift+C" title="Copy log JSON (Shift+C)">
+				<Copy size={15} /> Copy JSON
 			</button>
+			<div class="metadata">
+				<span class="http-status" data-status={selected.statusClass}>HTTP {selected.status}</span>
+				<span>{selected.elapsedFormatted}</span>
+				<span>{selected.timeFormatted} UTC</span>
+			</div>
 		</div>
-	</div>
-
-	<div class="flex flex-wrap gap-2 bg-slate-900/85 px-3 py-2" role="tablist" aria-label="Inspector tabs">
-		{#each TAB_OPTIONS as tab}
-			<button
-				type="button"
-				class={`${tabBaseClass} ${activeTab === tab ? TAB_STATE_CLASSES.active : TAB_STATE_CLASSES.inactive}`}
-				role="tab"
-				aria-selected={activeTab === tab}
-				onclick={() => dispatch("tabChange", tab)}
-			>
-				{tab}
-			</button>
-		{/each}
-	</div>
-
-	<div class="min-h-0 overflow-auto p-3">
-		{#if !selected}
-			<div class="px-6 py-10 text-center font-mono text-xs text-slate-400">No log selected.</div>
-		{:else if activeTab === "overview"}
-			<section class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-				<div class="rounded-lg bg-slate-800/50 p-2">
-					<p class="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Route</p>
-					<p class="break-all font-mono text-xs text-slate-100">{@html highlightText(selected.url || "-", search)}</p>
-				</div>
-				<div class="rounded-lg bg-slate-800/50 p-2">
-					<p class="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Target</p>
-					<p class="break-all font-mono text-xs text-slate-100">{@html highlightText(selected.proxyUrl || "-", search)}</p>
-				</div>
-				<div class="rounded-lg bg-slate-800/50 p-2">
-					<p class="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Request Body Size</p>
-					<p class="font-mono text-xs text-slate-100">{requestBodySize(selected)} bytes</p>
-				</div>
-				<div class="rounded-lg bg-slate-800/50 p-2">
-					<p class="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Response Body Size</p>
-					<p class="font-mono text-xs text-slate-100">{responseBodySize(selected)} bytes</p>
-				</div>
-				<div class="rounded-lg bg-slate-800/50 p-2">
-					<p class="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Elapsed</p>
-					<p class="font-mono text-xs text-slate-100">{selected.elapsedFormatted}</p>
-				</div>
-				<div class="rounded-lg bg-slate-800/50 p-2">
-					<p class="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Request Headers</p>
-					<p class="font-mono text-xs text-slate-100">{selected.requestHeadersEntries.length} keys</p>
-				</div>
-				<div class="rounded-lg bg-slate-800/50 p-2">
-					<p class="mb-1 font-mono text-[11px] uppercase tracking-[0.08em] text-slate-400">Response Headers</p>
-					<p class="font-mono text-xs text-slate-100">{selected.responseHeadersEntries.length} keys</p>
-				</div>
-			</section>
-		{:else if activeTab === "request"}
-			<section>
-				<PayloadPanel
-					title="Request Body"
-					value={selected.requestBody || ""}
-					contentType={requestContentType}
-					search={search}
-					copyMessage="Request body copied"
-					on:copy={(event) => dispatch("copyValue", event.detail)}
-				/>
-			</section>
-		{:else if activeTab === "response"}
-			<section>
-				<PayloadPanel
-					title="Response Body"
-					value={selected.responseBody || ""}
-					contentType={responseContentType}
-					search={search}
-					copyMessage="Response body copied"
-					on:copy={(event) => dispatch("copyValue", event.detail)}
-				/>
-			</section>
-		{:else if activeTab === "headers"}
-			<section class="space-y-3">
-				<div class="overflow-hidden rounded-lg bg-slate-800/50">
-					<div class="flex items-center justify-between gap-2 bg-slate-800/80 px-3 py-2">
-						<h3 class="font-mono text-xs uppercase tracking-[0.08em] text-slate-300">Request Headers</h3>
-						<div class="flex gap-2">
-							<button
-								type="button"
-								class={TINY_BUTTON_BASE_CLASSES}
-								onclick={() =>
-									dispatch("copyValue", {
-										value: selected.requestHeaders || "",
-										message: "Request headers copied"
-									})}
-							>
-								Copy
-							</button>
-						</div>
+		<Tabs value={activeTab} onValueChange={(tab) => dispatch("tabChange", tab as InspectorTab)}>
+			<TabsList class="tabs" aria-label="Inspector tabs" aria-keyshortcuts="[ ]" title="Previous / next tab ([ / ])">
+				{#each TAB_OPTIONS as tab (tab)}
+					<TabsTab value={tab}>{tab}</TabsTab>
+				{/each}
+				<span class="tab-hint ml-auto self-center" aria-hidden="true"><kbd>[</kbd> <kbd>]</kbd></span>
+			</TabsList>
+			<TabsPanel value="overview">
+				<dl>
+					<dt>Proxy URL</dt>
+					<dd>{@html highlightText(selected.proxyUrl || "—", search)}</dd>
+					<dt>Target URL</dt>
+					<dd>{@html highlightText(selected.url || "—", search)}</dd>
+					<dt>Request ID</dt>
+					<dd>{@html highlightText(selected.id, search)}</dd>
+				</dl>
+				<table aria-label="Payload summary">
+					<thead><tr><td></td><th>Request</th><th>Response</th></tr></thead>
+					<tbody>
+						<tr><th>Body size</th><td>{byteLength(selected.requestBody)} bytes</td><td>{byteLength(selected.responseBody)} bytes</td></tr>
+						<tr><th>Headers</th><td>{selected.requestHeadersEntries.length}</td><td>{selected.responseHeadersEntries.length}</td></tr>
+					</tbody>
+				</table>
+			</TabsPanel>
+			<TabsPanel value="request">
+				<PayloadPanel {copyBusy} title="Request body" value={selected.requestBody} contentType={requestContentType} {search}
+					copyMessage="Request body copied" on:copy={(event) => dispatch("copyValue", event.detail)} />
+			</TabsPanel>
+			<TabsPanel value="response">
+				<PayloadPanel {copyBusy} title="Response body" value={selected.responseBody} contentType={responseContentType} {search}
+					copyMessage="Response body copied" on:copy={(event) => dispatch("copyValue", event.detail)} />
+			</TabsPanel>
+			<TabsPanel value="headers">
+				{#each headers as group (group.name)}
+					<div class="flex items-center justify-between">
+						<h3>{group.name} headers</h3>
+						<button class="control quiet" disabled={!group.raw || copyBusy} aria-label={'Copy ' + group.name + ' headers'}
+							onclick={() => dispatch("copyValue", { value: group.raw, message: group.name + " headers copied" })}>
+							<Copy size={14} /> Copy
+						</button>
 					</div>
-					<div class="grid gap-2 p-3">
-						{#if selected.requestHeadersEntries.length === 0}
-							<div class="px-4 py-8 text-center font-mono text-xs text-slate-400">No request headers.</div>
+					<dl class="headers">
+						{#each group.entries as header (header.key)}
+							<dt>{@html highlightText(header.key, search)}</dt>
+							<dd>{@html highlightText(header.value, search)}</dd>
 						{:else}
-							{#each selected.requestHeadersEntries as header}
-								<div class="rounded-lg bg-slate-800/60 p-2">
-									<p class="mb-1 break-all font-mono text-[11px] text-sky-200">{@html highlightText(header.key, search)}</p>
-									<p class="break-all font-mono text-xs text-slate-100">{@html highlightText(header.value, search)}</p>
-								</div>
-							{/each}
-						{/if}
-					</div>
-				</div>
-
-				<div class="overflow-hidden rounded-lg bg-slate-800/50">
-					<div class="flex items-center justify-between gap-2 bg-slate-800/80 px-3 py-2">
-						<h3 class="font-mono text-xs uppercase tracking-[0.08em] text-slate-300">Response Headers</h3>
-						<div class="flex gap-2">
-							<button
-								type="button"
-								class={TINY_BUTTON_BASE_CLASSES}
-								onclick={() =>
-									dispatch("copyValue", {
-										value: selected.responseHeaders || "",
-										message: "Response headers copied"
-									})}
-							>
-								Copy
-							</button>
-						</div>
-					</div>
-					<div class="grid gap-2 p-3">
-						{#if selected.responseHeadersEntries.length === 0}
-							<div class="px-4 py-8 text-center font-mono text-xs text-slate-400">No response headers.</div>
-						{:else}
-							{#each selected.responseHeadersEntries as header}
-								<div class="rounded-lg bg-slate-800/60 p-2">
-									<p class="mb-1 break-all font-mono text-[11px] text-sky-200">{@html highlightText(header.key, search)}</p>
-									<p class="break-all font-mono text-xs text-slate-100">{@html highlightText(header.value, search)}</p>
-								</div>
-							{/each}
-						{/if}
-					</div>
-				</div>
-			</section>
-		{:else}
-			<section>
-				<PayloadPanel
-					title="Canonical JSON"
-					value={canonicalRaw}
-					search={search}
-					copyMessage="Log JSON copied"
-					on:copy={(event) => dispatch("copyValue", event.detail)}
-				/>
-			</section>
-		{/if}
+							<dd>No headers</dd>
+						{/each}
+					</dl>
+				{/each}
+			</TabsPanel>
+			<TabsPanel value="raw">
+				<PayloadPanel {copyBusy} title="Log JSON" value={canonicalRaw} {search} copyMessage="Log JSON copied"
+					on:copy={(event) => dispatch("copyValue", event.detail)} />
+			</TabsPanel>
+		</Tabs>
 	</div>
 </section>
+
+<style>
+	section { container-type: inline-size; }
+	.details { overflow: auto; overflow-wrap: anywhere; }
+	.summary {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: baseline;
+		gap: .375rem 1rem;
+		padding: .75rem var(--gutter);
+	}
+	h2 { font: 600 1rem/1.5 var(--mono); }
+	.method { margin-right: .35rem; font-size: .9375rem; }
+	.metadata {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: .4rem 1.25rem;
+		color: var(--muted);
+		font: .8125rem/1.5 var(--mono);
+	}
+	.details :global(.tabs) {
+		display: flex;
+		gap: 1.5rem;
+		padding: 0 var(--gutter);
+		overflow-x: auto;
+		border-bottom: 1px solid var(--line);
+	}
+	.details :global([role="tab"]) {
+		height: 2.75rem;
+		text-transform: capitalize;
+		white-space: nowrap;
+		color: var(--muted);
+		font-size: .875rem;
+		font-weight: 500;
+		outline-offset: -2px;
+	}
+	.details :global([role="tab"]:hover) { color: white; }
+	.details :global([aria-selected="true"]) { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+	.details :global([role="tabpanel"]) { padding: var(--gutter); outline-offset: -2px; }
+	dt, th { font-size: .8125rem; font-weight: 500; color: var(--muted); }
+	dd, tbody td { font: .8125rem/1.65 var(--mono); }
+	dl { display: grid; grid-template-columns: 6.25rem minmax(0,1fr); gap: 1rem; margin-bottom: 1.5rem; }
+	dt { line-height: 1.65; }
+	table { width: 100%; text-align: right; }
+	th, td { padding: .625rem 0; border-top: 1px solid var(--line); }
+	tbody th { text-align: left; }
+	.headers { margin: .75rem 0 1.25rem; grid-template-columns: 36% 1fr; gap: .75rem; }
+	.headers dt { color: var(--accent); font-family: var(--mono); }
+
+	@container (max-width: 550px) {
+		.tab-hint { display: none; }
+	}
+	@container (max-width: 470px) {
+		.summary { gap: .25rem .5rem; }
+		.summary button { padding: 0; }
+		h2, .method { font-size: .875rem; }
+		.metadata, .http-status { font-size: .75rem; }
+		.details :global(.tabs) { gap: .8rem; justify-content: space-between; }
+		.details :global([role="tab"]) { font-size: .75rem; }
+		.metadata { gap: .25rem .75rem; }
+		dl:not(.headers) { grid-template-columns: 1fr; gap: .125rem; }
+		dt:not(:first-child) { margin-top: .75rem; }
+		.headers dt { margin-top: 0; }
+	}
+	@container (max-width: 345px) {
+		.details :global(.tabs) { padding: 0 .5rem; gap: .4rem; }
+	}
+</style>
