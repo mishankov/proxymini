@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "skills": {
+    "babysit-pr": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "b8787ac20e25160a852eb8d47fb40268b9ee0a7633a13e03b03c8d94d7688937"
+    },
+    "capture-issue": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "9eb07bedda3a56a5fcf8d0a3d5100d367d506db41ef66e4501bafe1db1d96ca3"
+    },
+    "diagnosing-bugs": {
+      "commit": "d1478fcb140db0b93c0c8df17bcfd311844749d0",
+      "sha256": "27996fbfd3bc12867b009413e21f82fd1665cc55b96d15ba1a3942ec3d4a9a65",
+      "release": "v1.3.2",
+      "source": {
+        "repository": "https://github.com/mattpocock/skills.git",
+        "path": "skills/engineering/diagnosing-bugs",
+        "include": [
+          "LICENSE"
+        ]
+      }
+    },
+    "discover": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "261df2cbc0c1b1139995ddab52847df1e6b19cd704a7ebb8ddca7f496ae58ddd"
+    },
+    "file-pr": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "c759cf059047669fbbc5ea0be443f5db6f89c289353b086dcf5b1c4bdc1c20f5"
+    },
+    "github-comments": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "786abeba8be9d757f6cc4f747b0a2de5e6527b0cd80a6fb76f796bc90b41f236"
+    },
+    "impeccable": {
+      "commit": "6df22262fda8ad18dafced5b4f5ab5c77c5250e3",
+      "sha256": "da62bed9777459b99fd5d70323e5975216f0b1bed63f806c1238bf463b3ec38a",
+      "release": "skill-v4.13.19",
+      "source": {
+        "repository": "https://github.com/pbakaus/impeccable.git",
+        "path": ".agents/skills/impeccable",
+        "include": [
+          "LICENSE",
+          "NOTICE.md"
+        ]
+      }
+    },
+    "implement": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "bee626ed983a8241afc6adba521884cbc85fe326696eef309526ba63585dcd48"
+    },
+    "implement-ui": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "0fcd4643846bd747507a20372f77c6a6eb2de41867a229c19f3df9351377c954"
+    },
+    "manage-mstack-skills": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "31a62359a2b24bc14b1543c6579cf21d51a7081840555644994f250dae94ab1d"
+    },
+    "pick-next-work": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "895c908f55fa16189178322e6a3330f50cf248be02725cdbe525419289c61b88"
+    },
+    "review-loop": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "87666d9d99d95e8c09355d952dc9b5ee0830a4e4cae4ff405ee804f7ae0eff65"
+    },
+    "review-panel": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "e12108c02e4e3fec7e832f7725dd4799f0154e7a80f54c0339be89712b65cb2f"
+    },
+    "ship-pr": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "6bd5176220ce418a8ef87409ce70dff98602aed3a844625c0b97c9b7311f02c0"
+    },
+    "stage-pr": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "46046ed83b2b5eba0d3e267b554b07e0b3c6809a4964d05d31bb213291b51483"
+    },
+    "start-thread": {
+      "commit": "a92a9c8deae97eb5988cbfd88e7fd257561529e7",
+      "sha256": "2c4c9a2a92f0575ab7db3e6ee73f53f5de14cc606b09f820655cac32870cc476"
+    }
+  }
+}
