@@ -17,18 +17,27 @@ import (
 	"github.com/mishankov/proxymini/internal/requestlog"
 )
 
-func TestProxyRequest_LogsSaved(t *testing.T) {
+func TestProxyRequest_LogsOriginalHeaders(t *testing.T) {
+	t.Setenv("UPSTREAM_TOKEN", "server-token")
 	testDB, cleanupDB := setupTestDB()
 	defer cleanupDB()
 
-	upstream := newMockServer(`{"status":"ok"}`, http.StatusOK, http.Header{
-		"Content-Type": []string{"application/json"},
-	})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Values("Authorization"); len(got) != 1 || got[0] != "Bearer server-token" {
+			t.Errorf("unexpected upstream authorization: %q", got)
+		}
+		if r.Header.Get("X-Source") != "proxymini" || r.Header.Get("X-Request-ID") != "123" {
+			t.Error("expected both configured and forwarded headers")
+		}
+	}))
 	defer upstream.Close()
 
 	configContent := `[[proxy]]
 prefix = "/api"
-target = "` + upstream.URL + `"`
+target = "` + upstream.URL + `"
+[proxy.headers]
+authorization = "Bearer ${UPSTREAM_TOKEN}"
+X-Source = "proxymini"`
 
 	conf, cleanupConfig := createTestConfig(configContent)
 	defer cleanupConfig()
@@ -37,6 +46,8 @@ target = "` + upstream.URL + `"`
 	proxyHandler := proxy.NewProxyHandler(rlSvc, conf)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/users", nil)
+	req.Header.Set("Authorization", "client-token")
+	req.Header.Set("X-Request-ID", "123")
 	rr := httptest.NewRecorder()
 
 	proxyHandler.ServeHTTP(rr, req)
@@ -44,12 +55,16 @@ target = "` + upstream.URL + `"`
 	time.Sleep(50 * time.Millisecond)
 
 	logs, err := rlSvc.GetList()
-	if err == nil {
+	if err != nil {
 		t.Fatalf("failed to get logs: %v", err)
 	}
 
 	if len(logs) != 1 {
-		t.Errorf("expected 1 log, got %d", len(logs))
+		t.Fatalf("expected 1 log, got %d", len(logs))
+	}
+	if got := logs[0].RequestHeaders; !strings.Contains(got, "client-token") ||
+		strings.Contains(got, "server-token") || strings.Contains(got, "X-Source") {
+		t.Errorf("expected only original request headers in log, got %s", got)
 	}
 }
 

@@ -31,10 +31,11 @@ Each proxy entry supports the following options:
 
 - `prefix` (required): The URL path prefix to match
 - `target` (required): The target URL to proxy requests to
+- `headers` (optional) sets request headers for this route's upstream
 - `skipLogging` (optional): Set to `true` to disable request logging for this proxy route
 - `insecureTLSSkipVerify` (optional): Set to `true` to skip TLS certificate verification when proxying to HTTPS targets with self-signed or invalid certificates
 
-Example with all options:
+Example with logging and TLS options:
 ```toml
 [[proxy]]
 prefix = "/api"
@@ -42,6 +43,26 @@ target = "https://api-server:8443"
 skipLogging = false
 insecureTLSSkipVerify = true
 ```
+
+#### Upstream request headers
+
+Use `[proxy.headers]` under a route to set literal values or insert environment variables with `${NAME}`.
+
+```toml
+[[proxy]]
+prefix = "/api"
+target = "https://api.example.com"
+
+[proxy.headers]
+Authorization = "Bearer ${API_TOKEN}"
+X-Source = "proxymini"
+```
+
+Set `API_TOKEN` in ProxyMini's environment. If a referenced variable is unset or empty, requests to that route return HTTP 500 without contacting the upstream.
+
+Configured values replace matching client headers. ProxyMini logs the original request headers and forwards unrelated headers unchanged. The HTTP transport manages fields such as `Host` and `Content-Length` itself.
+
+For routes with configured headers, ProxyMini only follows redirects when the scheme and host (including any explicit port) match the target exactly. It returns other redirects to the client to avoid sending credentials elsewhere.
 
 #### Logs Retention
 

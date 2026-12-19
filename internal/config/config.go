@@ -27,10 +27,11 @@ type Config struct {
 }
 
 type Proxy struct {
-	Prefix                string `toml:"prefix"`
-	Target                string `toml:"target"`
-	SkipLogging           bool   `toml:"skipLogging"`
-	InsecureTLSSkipVerify bool   `toml:"insecureTLSSkipVerify"`
+	Headers               map[string]string `toml:"headers"`
+	Prefix                string            `toml:"prefix"`
+	Target                string            `toml:"target"`
+	SkipLogging           bool              `toml:"skipLogging"`
+	InsecureTLSSkipVerify bool              `toml:"insecureTLSSkipVerify"`
 }
 
 func New() (*Config, error) {
@@ -54,19 +55,10 @@ func New() (*Config, error) {
 	return &config, nil
 }
 
-func (c *Config) ReloadProxies() error {
-	data, err := os.ReadFile(c.ConfigPath)
-	if err != nil {
-		return err
+func (c *Config) LoadProxies() ([]Proxy, error) {
+	var fresh Config
+	if _, err := toml.DecodeFile(c.ConfigPath, &fresh); err != nil {
+		return nil, err
 	}
-
-	var freshConfig Config
-	_, err = toml.Decode(string(data), &freshConfig)
-	if err != nil {
-		return err
-	}
-
-	c.Proxies = freshConfig.Proxies
-
-	return nil
+	return fresh.Proxies, nil
 }
