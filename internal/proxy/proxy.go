@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -42,26 +45,20 @@ func (ph *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Proxy-Mini", "true")
 	startedAt := time.Now()
 
-	err := ph.config.ReloadProxies()
+	proxies, err := ph.config.LoadProxies()
 	if err != nil {
 		handleError(w, fmt.Errorf("error getting config: %w", err), http.StatusInternalServerError)
 		return
 	}
 
-	target := ""
-	prefix := ""
-	skipLogging := false
-	insecureTLSSkipVerify := false
-	for _, proxy := range ph.config.Proxies {
+	var route config.Proxy
+	for _, proxy := range proxies {
 		if strings.HasPrefix(r.URL.Path, proxy.Prefix) {
-			target = proxy.Target
-			prefix = proxy.Prefix
-			skipLogging = proxy.SkipLogging
-			insecureTLSSkipVerify = proxy.InsecureTLSSkipVerify
+			route = proxy
 		}
 	}
 
-	if target == "" {
+	if route.Target == "" {
 		handleError(w, fmt.Errorf("no matching proxy found for URL: %s", fullURL(r)), http.StatusNotFound)
 		return
 	}
@@ -72,7 +69,7 @@ func (ph *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetUrl := target + strings.TrimPrefix(r.URL.Path, prefix)
+	targetUrl := route.Target + strings.TrimPrefix(r.URL.Path, route.Prefix)
 	if r.URL.RawQuery != "" {
 		targetUrl += "?" + r.URL.RawQuery
 	}
@@ -86,15 +83,23 @@ func (ph *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for hn, hvs := range r.Header {
-		for _, hv := range hvs {
-			req.Header.Add(hn, hv)
-		}
-	}
-
+	req.Header = r.Header.Clone()
 	client := http.DefaultClient
-	if insecureTLSSkipVerify {
+	if route.InsecureTLSSkipVerify {
 		client = ph.insecureClient
+	}
+	if len(route.Headers) > 0 {
+		// A partial prefix match can append path text to the target host.
+		target, err := url.Parse(route.Target)
+		if err != nil || req.URL.Host != target.Host {
+			handleError(w, errors.New("invalid proxy target host"), http.StatusBadRequest)
+			return
+		}
+		if err := setHeaders(req.Header, route.Headers); err != nil {
+			handleError(w, err, http.StatusInternalServerError)
+			return
+		}
+		client = &http.Client{Transport: client.Transport, CheckRedirect: sameOriginRedirect}
 	}
 
 	resp, err := client.Do(req)
@@ -120,7 +125,7 @@ func (ph *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	elapsedMS := time.Since(startedAt).Milliseconds()
 
-	if !skipLogging {
+	if !route.SkipLogging {
 		reqLog := requestlog.New(
 			r.Method,
 			fullURL(r),
@@ -138,6 +143,41 @@ func (ph *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			log.ErrorContext(r.Context(), "failed to save request log", "error", err)
 		}
 	}
+}
+
+var envReference = regexp.MustCompile(`\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`)
+
+func setHeaders(headers http.Header, configured config.Headers) error {
+	for name, templates := range configured {
+		var missing bool
+		expand := func(ref string) string {
+			v := os.Getenv(ref[2 : len(ref)-1])
+			if v == "" {
+				missing = true
+			}
+			return v
+		}
+		values := make([]string, len(templates))
+		for i, template := range templates {
+			values[i] = envReference.ReplaceAllStringFunc(template, expand)
+			if missing {
+				return fmt.Errorf("missing environment variable for header %q", name)
+			}
+		}
+		headers[name] = values
+	}
+	return nil
+}
+
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	target := via[0].URL
+	if req.URL.Scheme != target.Scheme || req.URL.Host != target.Host {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 func handleError(w http.ResponseWriter, err error, status int) {

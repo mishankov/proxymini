@@ -110,6 +110,74 @@ target = "` + upstream.URL + `"`
 	}
 }
 
+func TestProxyRequestHeaders_MissingEnvOnlyBlocksMatchingRoute(t *testing.T) {
+	t.Setenv("UPSTREAM_KEY", "")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/public" || r.Header.Get("X-Api-Key") != "" {
+			t.Errorf("unexpected upstream request: %s %v", r.URL.Path, r.Header)
+		}
+	}))
+	defer upstream.Close()
+
+	conf, cleanup := createTestConfig(`[[proxy]]
+prefix = "/private"
+target = "` + upstream.URL + `"
+skipLogging = true
+headers = { X-Api-Key = ["first", "${UPSTREAM_KEY}"] }
+
+[[proxy]]
+prefix = "/other"
+target = "` + upstream.URL + `"
+skipLogging = true`)
+	defer cleanup()
+	handler := proxy.NewProxyHandler(nil, conf)
+
+	for path, want := range map[string]int{"/private/data": http.StatusInternalServerError, "/other/public": http.StatusOK} {
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		if rr.Code != want {
+			t.Errorf("%s: got %d, want %d", path, rr.Code, want)
+		}
+	}
+}
+
+func TestProxyRequestHeaders_StayOnTarget(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("configured headers must not be sent to another origin")
+	}))
+	defer other.Close()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "secret" {
+			t.Error("missing API key on target origin")
+		}
+		if r.URL.Path == "/test" {
+			http.Redirect(w, r, "/next", http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, other.URL, http.StatusFound)
+	}))
+	defer upstream.Close()
+	conf, cleanup := createTestConfig(`[[proxy]]
+prefix = "/api"
+target = "` + upstream.URL + `"
+skipLogging = true
+headers = { X-Api-Key = "secret" }`)
+	defer cleanup()
+	handler := proxy.NewProxyHandler(nil, conf)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/test", nil))
+	if rr.Code != http.StatusFound || rr.Header().Get("Location") != other.URL {
+		t.Errorf("expected redirect back to client, got %d %v", rr.Code, rr.Header())
+	}
+
+	rr = httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api@"+other.Listener.Addr().String()+"/", nil))
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("expected changed target host to be rejected, got %d", rr.Code)
+	}
+}
+
 func TestProxyRequestBody_Preserved(t *testing.T) {
 	testDB, cleanupDB := setupTestDB()
 	defer cleanupDB()
