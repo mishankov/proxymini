@@ -58,6 +58,15 @@ Authorization = "Bearer ${API_TOKEN}"
 X-Source = "proxymini"
 ```
 
+You can also write the same headers as an inline TOML table.
+
+```toml
+[[proxy]]
+prefix = "/api"
+target = "https://api.example.com"
+headers = { Authorization = "Bearer ${API_TOKEN}", X-Source = "proxymini" }
+```
+
 Set `API_TOKEN` in ProxyMini's environment. If a referenced variable is unset or empty, requests to that route return HTTP 500 without contacting the upstream.
 
 Configured values replace matching client headers. ProxyMini logs the original request headers and forwards unrelated headers unchanged. The HTTP transport manages fields such as `Host` and `Content-Length` itself.
