@@ -46,19 +46,7 @@ insecureTLSSkipVerify = true
 
 #### Upstream request headers
 
-Use `[proxy.headers]` under a route to set literal values or insert environment variables with `${NAME}`.
-
-```toml
-[[proxy]]
-prefix = "/api"
-target = "https://api.example.com"
-
-[proxy.headers]
-Authorization = "Bearer ${API_TOKEN}"
-X-Source = "proxymini"
-```
-
-You can also write the same headers as an inline TOML table.
+Set `headers` on a route using an inline TOML table. Values can include literal text and environment variables such as `${API_TOKEN}`.
 
 ```toml
 [[proxy]]
