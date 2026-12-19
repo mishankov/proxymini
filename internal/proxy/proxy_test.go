@@ -123,7 +123,7 @@ func TestProxyRequestHeaders_MissingEnvOnlyBlocksMatchingRoute(t *testing.T) {
 prefix = "/private"
 target = "` + upstream.URL + `"
 skipLogging = true
-headers = { X-Api-Key = "${UPSTREAM_KEY}" }
+headers = { X-Api-Key = ["first", "${UPSTREAM_KEY}"] }
 
 [[proxy]]
 prefix = "/other"

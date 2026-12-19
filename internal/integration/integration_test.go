@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 func TestProxyRequest_LogsOriginalHeaders(t *testing.T) {
 	t.Setenv("UPSTREAM_TOKEN", "server-token")
+	t.Setenv("UPSTREAM_TAG", "blue,green")
 	testDB, cleanupDB := setupTestDB()
 	defer cleanupDB()
 
@@ -26,8 +28,11 @@ func TestProxyRequest_LogsOriginalHeaders(t *testing.T) {
 		if got := r.Header.Values("Authorization"); len(got) != 1 || got[0] != "Bearer server-token" {
 			t.Errorf("unexpected upstream authorization: %q", got)
 		}
-		if r.Header.Get("X-Source") != "proxymini" || r.Header.Get("X-Request-ID") != "123" {
-			t.Error("expected both configured and forwarded headers")
+		if got := r.Header.Values("X-Tag"); !slices.Equal(got, []string{"proxymini", "blue,green", "proxymini"}) {
+			t.Errorf("unexpected upstream tags: %q", got)
+		}
+		if r.Header.Get("X-Request-ID") != "123" {
+			t.Error("expected request ID to be forwarded")
 		}
 	}))
 	defer upstream.Close()
@@ -35,9 +40,7 @@ func TestProxyRequest_LogsOriginalHeaders(t *testing.T) {
 	configContent := `[[proxy]]
 prefix = "/api"
 target = "` + upstream.URL + `"
-[proxy.headers]
-authorization = "Bearer ${UPSTREAM_TOKEN}"
-X-Source = "proxymini"`
+headers = { authorization = "Bearer ${UPSTREAM_TOKEN}", x-tag = ["proxymini", "${UPSTREAM_TAG}", "proxymini"] }`
 
 	conf, cleanupConfig := createTestConfig(configContent)
 	defer cleanupConfig()
@@ -47,10 +50,15 @@ X-Source = "proxymini"`
 
 	req := httptest.NewRequest(http.MethodGet, "/api/users", nil)
 	req.Header.Set("Authorization", "client-token")
+	req.Header.Add("X-Tag", "first")
+	req.Header.Add("X-Tag", "second")
 	req.Header.Set("X-Request-ID", "123")
 	rr := httptest.NewRecorder()
 
 	proxyHandler.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("proxy returned %d: %s", rr.Code, rr.Body)
+	}
 
 	time.Sleep(50 * time.Millisecond)
 
@@ -62,9 +70,13 @@ X-Source = "proxymini"`
 	if len(logs) != 1 {
 		t.Fatalf("expected 1 log, got %d", len(logs))
 	}
-	if got := logs[0].RequestHeaders; !strings.Contains(got, "client-token") ||
-		strings.Contains(got, "server-token") || strings.Contains(got, "X-Source") {
-		t.Errorf("expected only original request headers in log, got %s", got)
+	var logged http.Header
+	if err := json.Unmarshal([]byte(logs[0].RequestHeaders), &logged); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(logged.Values("Authorization"), []string{"client-token"}) ||
+		!slices.Equal(logged.Values("X-Tag"), []string{"first", "second"}) {
+		t.Errorf("expected only original request headers in log, got %v", logged)
 	}
 }
 

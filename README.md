@@ -46,18 +46,18 @@ insecureTLSSkipVerify = true
 
 #### Upstream request headers
 
-Set `headers` on a route using an inline TOML table. Values can include literal text and environment variables such as `${API_TOKEN}`.
+Set `headers` on a route using an inline TOML table. Use a string for one value or a non-empty array of strings for multiple values. Each string can include environment variables such as `${API_TOKEN}`.
 
 ```toml
 [[proxy]]
 prefix = "/api"
 target = "https://api.example.com"
-headers = { Authorization = "Bearer ${API_TOKEN}", X-Source = "proxymini" }
+headers = { Authorization = "Bearer ${API_TOKEN}", X-Tag = ["proxymini", "internal"] }
 ```
 
 Set `API_TOKEN` in ProxyMini's environment. If a referenced variable is unset or empty, requests to that route return HTTP 500 without contacting the upstream.
 
-Configured values replace matching client headers. ProxyMini logs the original request headers and forwards unrelated headers unchanged. The HTTP transport manages fields such as `Host` and `Content-Length` itself.
+ProxyMini replaces all matching client values and sends the configured values in order. Specify each header name only once, regardless of capitalization. ProxyMini logs the original request headers and forwards unrelated headers unchanged. The HTTP transport manages fields such as `Host` and `Content-Length` itself.
 
 For routes with configured headers, ProxyMini only follows redirects when the scheme and host (including any explicit port) match the target exactly. It returns other redirects to the client to avoid sending credentials elsewhere.
 

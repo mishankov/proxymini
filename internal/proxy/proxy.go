@@ -147,20 +147,24 @@ func (ph *ProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var envReference = regexp.MustCompile(`\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`)
 
-func setHeaders(headers http.Header, configured map[string]string) error {
-	for name, template := range configured {
+func setHeaders(headers http.Header, configured config.Headers) error {
+	for name, templates := range configured {
 		var missing bool
-		value := envReference.ReplaceAllStringFunc(template, func(ref string) string {
+		expand := func(ref string) string {
 			v := os.Getenv(ref[2 : len(ref)-1])
 			if v == "" {
 				missing = true
 			}
 			return v
-		})
-		if missing {
-			return fmt.Errorf("missing environment variable for header %q", name)
 		}
-		headers.Set(name, value)
+		values := make([]string, len(templates))
+		for i, template := range templates {
+			values[i] = envReference.ReplaceAllStringFunc(template, expand)
+			if missing {
+				return fmt.Errorf("missing environment variable for header %q", name)
+			}
+		}
+		headers[name] = values
 	}
 	return nil
 }
