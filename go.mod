@@ -6,7 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/google/uuid v1.6.0
 	github.com/jmoiron/sqlx v1.4.0
-	github.com/platforma-dev/platforma v0.1.0-alpha.24
+	github.com/platforma-dev/platforma v0.1.0-alpha.25
 	modernc.org/sqlite v1.53.0
 )
 
